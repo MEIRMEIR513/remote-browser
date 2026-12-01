@@ -1,177 +1,44 @@
 <!doctype html>
-<html lang="he" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Remote Browser</title>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote Browser</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: system-ui, sans-serif; }
-  body { display: flex; flex-direction: column; }
-  #bar { display: flex; gap: 6px; padding: 6px; background: #222; direction: ltr; }
-  #bar button { background: #333; color: #eee; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 16px; }
-  #bar button:hover { background: #444; }
-  #url { flex: 1; background: #111; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 10px; font-size: 15px; }
-  #wrap { flex: 1; overflow: auto; }
-  canvas { display: block; width: 100%; height: auto; background: #fff; outline: none; cursor: default; }
-</style>
-</head>
-<body>
-<div id="bar">
-  <button id="back" title="Back">&larr;</button>
-  <button id="fwd" title="Forward">&rarr;</button>
-  <button id="reload" title="Reload">&#8635;</button>
-  <input id="url" placeholder="Enter URL or search" spellcheck="false" autocomplete="off">
-</div>
-<div id="wrap"><canvas id="cv" width="1280" height="800" tabindex="0"></canvas></div>
-
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#111;color:#eee;font-family:system-ui,sans-serif}body{display:flex;flex-direction:column;overflow:hidden}
+#tabs{display:flex;align-items:center;gap:5px;padding:6px 8px;background:#181818;overflow-x:auto;min-height:44px}
+.tab{display:flex;align-items:center;gap:8px;max-width:220px;min-width:100px;padding:7px 10px;background:#292929;border:1px solid #383838;border-radius:8px;cursor:pointer;white-space:nowrap}.tab.active{background:#3b3b3b;border-color:#777}.name{overflow:hidden;text-overflow:ellipsis;flex:1}.close{border:0;background:transparent;color:#aaa;font-size:17px;cursor:pointer}
+#newtab{border:0;border-radius:8px;background:#333;color:#fff;padding:7px 13px;font-size:19px;cursor:pointer;flex:none}#bar{display:flex;gap:6px;padding:7px;background:#222;direction:ltr;align-items:center}
+#bar button{background:#333;color:#eee;border:0;border-radius:6px;padding:7px 11px;cursor:pointer;font-size:15px;white-space:nowrap}#url{flex:1;min-width:80px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:8px 10px;font-size:15px}
+#wrap{flex:1;overflow:auto;background:#080808}canvas{display:block;width:100%;height:auto;background:#fff;outline:none}#status{font-size:11px;color:#999;padding:3px 9px;background:#181818;direction:ltr;display:flex;justify-content:space-between}
+@media(max-width:600px){#bar{gap:3px;padding:5px}#bar button{padding:7px;font-size:13px}#url{font-size:13px}.tab{min-width:85px}}
+</style></head><body>
+<div id="tabs"><button id="newtab" title="כרטיסייה חדשה">＋</button></div>
+<div id="bar"><button id="back" title="Back">←</button><button id="fwd" title="Forward">→</button><button id="reload" title="Reload">↻</button><input id="url" placeholder="הקלד כתובת או חפש..." spellcheck="false" autocomplete="off"><button id="translate" title="תרגם את האתר לעברית">תרגם</button><button id="audio">🔇 שמע</button></div>
+<div id="wrap"><canvas id="cv" width="1280" height="800" tabindex="0"></canvas></div><div id="status"><span id="connection">מתחבר...</span><span id="audioStatus">Audio: initializing</span></div>
 <script>
-const W = 1280, H = 800;
-const token = window.__RB_TOKEN__ || new URLSearchParams(location.search).get('token') || '';
-const tq = token ? 'token=' + encodeURIComponent(token) : '';
-const qs = (extra) => '?' + [extra, tq].filter(Boolean).join('&');
-const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-const urlEl = document.getElementById('url');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const setUrl = (u) => { if (u && document.activeElement !== urlEl) urlEl.value = u; };
-let mode = 'connecting';   // 'ws' | 'http'
-let ws = null, wsEverOpened = false, wsFails = 0;
-
-// ----- transport 1: WebSocket (relative URL, so it works behind a path prefix) -----
-function startWs() {
-  const u = new URL('ws', location.href);
-  u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  u.search = tq ? '?' + tq : '';
-  let opened = false, n = 0;
-  ws = new WebSocket(u.href);
-  ws.binaryType = 'arraybuffer';
-  const timer = setTimeout(() => { if (!opened) ws.close(); }, 6000);
-  ws.onopen = () => { opened = true; wsEverOpened = true; wsFails = 0; mode = 'ws'; clearTimeout(timer); };
-  ws.onmessage = async (ev) => {
-    if (typeof ev.data === 'string') { setUrl(JSON.parse(ev.data).url); return; }
-    const my = ++n;
-    const bmp = await createImageBitmap(new Blob([ev.data], { type: 'image/jpeg' }));
-    if (my === n) ctx.drawImage(bmp, 0, 0, W, H);   // drop stale frames
-    bmp.close();
-  };
-  ws.onclose = () => {
-    clearTimeout(timer);
-    if (mode === 'http') return;
-    if (!opened) wsFails++;
-    if (mode === 'ws') mode = 'connecting';
-    if (!wsEverOpened && wsFails >= 2) { startHttp(); return; }   // relay does not support WebSocket
-    setTimeout(startWs, 1500);
-  };
-}
-
-// ----- transport 2 (fallback): several HTTP requests in flight -----
-let next = 0, drawn = 0, queue = [], flushing = false;
-async function worker() {
-  for (;;) {
-    const k = next++;
-    try {
-      for (;;) {
-        const r = await fetch('frame' + qs('n=' + k + '&t=' + Date.now()), { cache: 'no-store' });
-        if (r.status === 204) continue;
-        if (!r.ok) throw new Error(r.status);
-        const buf = await r.arrayBuffer();
-        const s = new DataView(buf).getUint32(0);
-        if (s > drawn) {
-          const bmp = await createImageBitmap(new Blob([buf.slice(4)], { type: 'image/jpeg' }));
-          if (s > drawn) { drawn = s; ctx.drawImage(bmp, 0, 0, W, H); }
-          bmp.close();
-        }
-        break;
-      }
-    } catch (e) { await sleep(1000); }
-  }
-}
-async function startHttp() {
-  mode = 'http';
-  console.log('WebSocket unavailable, using HTTP fallback');
-  const r = await fetch('frame' + qs('n=0&t=' + Date.now()), { cache: 'no-store' }).catch(() => null);
-  if (r && r.ok) {
-    const buf = await r.arrayBuffer(); const s = new DataView(buf).getUint32(0);
-    next = s + 1; drawn = s;
-    const bmp = await createImageBitmap(new Blob([buf.slice(4)], { type: 'image/jpeg' })); ctx.drawImage(bmp, 0, 0, W, H); bmp.close();
-  } else next = 1;
-  for (let i = 0; i < 4; i++) worker();
-  setInterval(async () => {
-    try { setUrl(await (await fetch('url' + qs('t=' + Date.now()), { cache: 'no-store' })).text()); } catch {}
-  }, 1500);
-  setInterval(async () => {
-    if (flushing || !queue.length) return;
-    flushing = true;
-    const batch = queue; queue = [];
-    try { await fetch('in' + qs(''), { method: 'POST', body: JSON.stringify(batch), keepalive: true }); }
-    catch (e) { queue = batch.concat(queue); }
-    flushing = false;
-  }, 40);
-}
-
-// ----- input goes over whichever transport is active -----
-const send = (o) => {
-  if (mode === 'ws' && ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return; }
-  if (mode !== 'http') return;
-  if (o.t === 'mouse' && o.type === 'mouseMoved') queue = queue.filter((q) => !(q.t === 'mouse' && q.type === 'mouseMoved'));
-  queue.push(o);
-};
+const W=1280,H=800,token=window.__RB_TOKEN__||new URLSearchParams(location.search).get('token')||'',tq=token?'token='+encodeURIComponent(token):'';
+const qs=x=>'?'+[x,tq].filter(Boolean).join('&'),cv=document.getElementById('cv'),ctx=cv.getContext('2d'),urlEl=document.getElementById('url');
+const tabsEl=document.getElementById('tabs'),connEl=document.getElementById('connection'),audioStatus=document.getElementById('audioStatus');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let mode='connecting',ws=null,wsEverOpened=false,wsFails=0,tabs=[],activeTabId=null,audioAvailable=false,audioOn=false;
+let next=0,drawn=0,queue=[],flushing=false,audioCtx=null,audioNode=null,audioQueue=[],audioOffset=0;
+function setUrl(u){if(u&&document.activeElement!==urlEl)urlEl.value=u;}
+function renderTabs(){tabsEl.querySelectorAll('.tab').forEach(e=>e.remove());for(const t of tabs){const el=document.createElement('div');el.className='tab'+(t.id===activeTabId?' active':'');el.onclick=()=>send({t:'selectTab',id:t.id});const n=document.createElement('span');n.className='name';n.textContent=t.title||t.url||'כרטיסייה חדשה';el.append(n);const c=document.createElement('button');c.className='close';c.textContent='×';c.onclick=e=>{e.stopPropagation();send({t:'closeTab',id:t.id});};el.append(c);tabsEl.insertBefore(el,document.getElementById('newtab'));}const a=tabs.find(t=>t.id===activeTabId);if(a)setUrl(a.url);}
+function applyState(s){tabs=s.tabs||[];activeTabId=s.activeTabId;audioAvailable=!!s.audioAvailable;renderTabs();audioStatus.textContent=audioAvailable?(audioOn?'Audio: ON':'Audio: ready'):'Audio: unavailable (install PulseAudio/FFmpeg)';}
+function startWs(){const u=new URL('ws',location.href);u.protocol=location.protocol==='https:'?'wss:':'ws:';u.search=tq?'?'+tq:'';let opened=false;ws=new WebSocket(u.href);ws.binaryType='arraybuffer';const timer=setTimeout(()=>{if(!opened)ws.close();},6000);ws.onopen=()=>{opened=true;wsEverOpened=true;wsFails=0;mode='ws';connEl.textContent='WebSocket connected';clearTimeout(timer);};ws.onmessage=async ev=>{if(typeof ev.data==='string'){const m=JSON.parse(ev.data);if(m.type==='state')applyState(m);return;}const d=new Uint8Array(ev.data);if(d[0]===1){if(audioOn)queueAudio(d.subarray(1));return;}const b=await createImageBitmap(new Blob([d.subarray(1)],{type:'image/jpeg'}));ctx.drawImage(b,0,0,W,H);b.close();};ws.onclose=()=>{clearTimeout(timer);if(mode==='http')return;if(!opened)wsFails++;if(mode==='ws')mode='connecting';if(!wsEverOpened&&wsFails>=2){startHttp();return;}setTimeout(startWs,1500);};}
+async function worker(){for(;;){const k=next++;try{for(;;){const r=await fetch('frame'+qs('n='+k+'&t='+Date.now()),{cache:'no-store'});if(r.status===204)continue;if(!r.ok)throw Error(r.status);const b=await r.arrayBuffer(),s=new DataView(b).getUint32(0);if(s>drawn){const bmp=await createImageBitmap(new Blob([b.slice(4)],{type:'image/jpeg'}));if(s>drawn){drawn=s;ctx.drawImage(bmp,0,0,W,H);}bmp.close();}break;}}catch{await sleep(1000);}}}
+async function startHttp(){mode='http';connEl.textContent='HTTP fallback';const st=await fetch('state'+qs('t='+Date.now())).then(r=>r.json()).catch(()=>null);if(st)applyState(st);const r=await fetch('frame'+qs('n=0&t='+Date.now())).catch(()=>null);if(r&&r.ok){const b=await r.arrayBuffer();drawn=new DataView(b).getUint32(0);const bmp=await createImageBitmap(new Blob([b.slice(4)],{type:'image/jpeg'}));ctx.drawImage(bmp,0,0,W,H);bmp.close();next=drawn+1;}else next=1;for(let i=0;i<3;i++)worker();setInterval(async()=>{try{applyState(await(await fetch('state'+qs('t='+Date.now()))).json());}catch{}},1200);setInterval(async()=>{if(flushing||!queue.length)return;flushing=true;const batch=queue;queue=[];try{await fetch('in'+qs(''),{method:'POST',body:JSON.stringify(batch),keepalive:true});}catch{queue=batch.concat(queue);}flushing=false;},40);}
+const send=o=>{if(mode==='ws'&&ws&&ws.readyState===1){ws.send(JSON.stringify(o));return;}if(mode==='http'){if(o.t==='mouse'&&o.type==='mouseMoved')queue=queue.filter(q=>!(q.t==='mouse'&&q.type==='mouseMoved'));queue.push(o);}};
 startWs();
-
-// ----- toolbar -----
-document.getElementById('back').onclick = () => send({ t: 'back' });
-document.getElementById('fwd').onclick = () => send({ t: 'forward' });
-document.getElementById('reload').onclick = () => send({ t: 'reload' });
-urlEl.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { send({ t: 'nav', url: urlEl.value }); cv.focus(); }
-});
-
-// ----- mouse -----
-function pos(e) {
-  const r = cv.getBoundingClientRect();
-  return { x: Math.round((e.clientX - r.left) * W / r.width), y: Math.round((e.clientY - r.top) * H / r.height) };
-}
-const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
-const btn = (b) => ['left', 'middle', 'right'][b] || 'none';
-
-cv.addEventListener('mousedown', (e) => {
-  cv.focus();
-  send({ t: 'mouse', type: 'mousePressed', ...pos(e), button: btn(e.button), buttons: e.buttons, clickCount: e.detail || 1, mods: mods(e) });
-  e.preventDefault();
-});
-cv.addEventListener('mouseup', (e) => {
-  send({ t: 'mouse', type: 'mouseReleased', ...pos(e), button: btn(e.button), buttons: e.buttons, clickCount: e.detail || 1, mods: mods(e) });
-  e.preventDefault();
-});
-let lastMove = 0;
-cv.addEventListener('mousemove', (e) => {
-  const n = performance.now();
-  if (n - lastMove < 30) return;
-  lastMove = n;
-  send({ t: 'mouse', type: 'mouseMoved', ...pos(e), button: 'none', buttons: e.buttons, mods: mods(e) });
-});
-cv.addEventListener('wheel', (e) => {
-  send({ t: 'wheel', ...pos(e), dx: e.deltaX, dy: e.deltaY });
-  e.preventDefault();
-}, { passive: false });
-cv.addEventListener('contextmenu', (e) => e.preventDefault());
-
-// ----- keyboard -----
-const isPaste = (e) => (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v';
-function sendKey(dir, e) {
-  let text = '';
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) text = e.key;
-  else if (e.key === 'Enter') text = '\r';
-  const cmd = { a: 'selectAll', c: 'copy', x: 'cut' }[e.key.toLowerCase()];
-  send({ t: 'key', dir, key: e.key, code: e.code, vk: e.keyCode, mods: mods(e), text,
-         cmd: (e.ctrlKey || e.metaKey) && dir === 'down' ? cmd : undefined });
-}
-cv.addEventListener('keydown', (e) => { if (isPaste(e)) return; sendKey('down', e); e.preventDefault(); });
-cv.addEventListener('keyup', (e) => { if (isPaste(e)) return; sendKey('up', e); e.preventDefault(); });
-document.addEventListener('paste', (e) => {
-  if (document.activeElement === urlEl) return;
-  send({ t: 'text', text: e.clipboardData.getData('text') });
-  e.preventDefault();
-});
-</script>
-</body>
-</html>
+document.getElementById('newtab').onclick=()=>send({t:'newTab'});document.getElementById('back').onclick=()=>send({t:'back'});document.getElementById('fwd').onclick=()=>send({t:'forward'});document.getElementById('reload').onclick=()=>send({t:'reload'});
+urlEl.addEventListener('keydown',e=>{if(e.key==='Enter'){send({t:'nav',url:urlEl.value});cv.focus();}});
+document.getElementById('translate').onclick=()=>{const current=urlEl.value.trim();if(!current||current==='about:blank')return;const src=/^https?:\/\//i.test(current)?current:'https://www.google.com/search?q='+encodeURIComponent(current);send({t:'nav',url:'https://translate.google.com/translate?sl=auto&tl=he&u='+encodeURIComponent(src)});};
+async function toggleAudio(){if(!audioAvailable){audioStatus.textContent='Audio unavailable on this host';return;}if(!audioCtx){audioCtx=new(window.AudioContext||window.webkitAudioContext)({sampleRate:48000});audioNode=audioCtx.createScriptProcessor(4096,0,2);audioNode.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);l.fill(0);r.fill(0);let i=0;while(i<l.length&&audioQueue.length){const ch=audioQueue[0],n=Math.min(l.length-i,ch.length/2-audioOffset);for(let j=0;j<n;j++){l[i+j]=ch[(audioOffset+j)*2];r[i+j]=ch[(audioOffset+j)*2+1];}i+=n;audioOffset+=n;if(audioOffset>=ch.length/2){audioQueue.shift();audioOffset=0;}}};audioNode.connect(audioCtx.destination);}if(audioOn){audioOn=false;audioQueue=[];document.getElementById('audio').textContent='🔇 שמע';audioStatus.textContent='Audio: muted';}else{await audioCtx.resume();audioOn=true;document.getElementById('audio').textContent='🔊 השתק';audioStatus.textContent='Audio: ON';}}
+function queueAudio(bytes){const pcm=new Int16Array(bytes.buffer,bytes.byteOffset,Math.floor(bytes.byteLength/2)),f=new Float32Array(pcm.length);for(let i=0;i<pcm.length;i++)f[i]=pcm[i]/32768;audioQueue.push(f);while(audioQueue.length>60)audioQueue.shift();}
+document.getElementById('audio').onclick=toggleAudio;
+function pos(e){const r=cv.getBoundingClientRect();return{x:Math.round((e.clientX-r.left)*W/r.width),y:Math.round((e.clientY-r.top)*H/r.height)};}
+const mods=e=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0),btn=b=>['left','middle','right'][b]||'none';
+cv.addEventListener('mousedown',e=>{cv.focus();send({t:'mouse',type:'mousePressed',...pos(e),button:btn(e.button),buttons:e.buttons,clickCount:e.detail||1,mods:mods(e)});e.preventDefault();});
+cv.addEventListener('mouseup',e=>{send({t:'mouse',type:'mouseReleased',...pos(e),button:btn(e.button),buttons:e.buttons,clickCount:e.detail||1,mods:mods(e)});e.preventDefault();});
+let lastMove=0;cv.addEventListener('mousemove',e=>{const n=performance.now();if(n-lastMove<25)return;lastMove=n;send({t:'mouse',type:'mouseMoved',...pos(e),button:'none',buttons:e.buttons,mods:mods(e)});});
+cv.addEventListener('wheel',e=>{send({t:'wheel',...pos(e),dx:e.deltaX,dy:e.deltaY});e.preventDefault();},{passive:false});cv.addEventListener('contextmenu',e=>e.preventDefault());
+const isPaste=e=>(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v';function sendKey(dir,e){let text='';if(e.key.length===1&&!e.ctrlKey&&!e.metaKey)text=e.key;else if(e.key==='Enter')text='\r';const cmd={a:'selectAll',c:'copy',x:'cut'}[e.key.toLowerCase()];send({t:'key',dir,key:e.key,code:e.code,vk:e.keyCode,mods:mods(e),text,cmd:(e.ctrlKey||e.metaKey)&&dir==='down'?cmd:undefined});}
+cv.addEventListener('keydown',e=>{if(isPaste(e))return;sendKey('down',e);e.preventDefault();});cv.addEventListener('keyup',e=>{if(isPaste(e))return;sendKey('up',e);e.preventDefault();});
+document.addEventListener('paste',e=>{if(document.activeElement===urlEl)return;send({t:'text',text:e.clipboardData.getData('text')});e.preventDefault();});
+</script></body></html>
