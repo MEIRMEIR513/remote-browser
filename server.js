@@ -39,7 +39,7 @@ async function setupTab(targetId){if(tabs.has(targetId))return tabs.get(targetId
 async function stopCast(t){if(t)await cdpSend('Page.stopScreencast',{},t.sessionId).catch(()=>{});}
 async function activate(id){const t=tabs.get(id);if(!t)return;if(activeTabId&&activeTabId!==id)await stopCast(tabs.get(activeTabId));activeTabId=id;latest.url=t.url||'';await cdpSend('Page.startScreencast',{format:'jpeg',quality:55,maxWidth:W,maxHeight:H,everyNthFrame:1},t.sessionId).catch(()=>{});state();}
 function normaliseUrl(s){s=String(s||'').trim();if(!s)return'about:blank';if(/^[a-z][a-z0-9+.-]*:/i.test(s))return s;if(!/\s/.test(s)&&s.includes('.'))return'https://'+s;return'https://www.google.com/search?q='+encodeURIComponent(s);}
-async function handle(m){const t=tabs.get(activeTabId),sid=t&&t.sessionId;
+async function handle(m,client){const t=tabs.get(activeTabId),sid=t&&t.sessionId;
  switch(m.t){
  case'newTab':{const r=await cdpSend('Target.createTarget',{url:m.url?normaliseUrl(m.url):'about:blank'});const nt=await setupTab(r.targetId);await activate(nt.id);break;}
  case'selectTab':await activate(m.id);break;
@@ -51,6 +51,7 @@ async function handle(m){const t=tabs.get(activeTabId),sid=t&&t.sessionId;
  case'wheel':if(sid)await cdpSend('Input.dispatchMouseEvent',{type:'mouseWheel',x:m.x,y:m.y,deltaX:m.dx,deltaY:m.dy},sid);break;
  case'key':if(sid){const p={type:m.dir==='up'?'keyUp':(m.text?'keyDown':'rawKeyDown'),key:m.key,code:m.code,windowsVirtualKeyCode:m.vk|0,nativeVirtualKeyCode:m.vk|0,modifiers:m.mods|0};if(m.text&&m.dir==='down'){p.text=m.text;p.unmodifiedText=m.text;}if(m.cmd)p.commands=[m.cmd];await cdpSend('Input.dispatchKeyEvent',p,sid);}break;
  case'text':if(sid)await cdpSend('Input.insertText',{text:String(m.text||'')},sid);break;
+ case'copyText':if(sid&&client&&client.readyState===1){try{const r=await cdpSend('Runtime.evaluate',{expression:"(()=>{const e=document.activeElement;if(e&&(e.tagName==='INPUT'||e.tagName==='TEXTAREA')&&typeof e.selectionStart==='number')return e.value.slice(e.selectionStart,e.selectionEnd);return String(window.getSelection()||'')})()",returnByValue:true},sid);client.send(JSON.stringify({type:'clipboard',text:r.result&&r.result.value||''}));}catch(e){client.send(JSON.stringify({type:'clipboard',text:'',error:e.message}));}}break;
  }}
 async function connectCdp(){let url;for(let i=0;i<60&&!url;i++){try{url=(await(await fetch('http://127.0.0.1:'+CDP_PORT+'/json/version')).json()).webSocketDebuggerUrl;}catch{}if(!url)await sleep(500);}if(!url)throw Error('Chrome DevTools unavailable');
  cdp=new WebSocket(url,{perMessageDeflate:false});await new Promise((r,j)=>{cdp.once('open',r);cdp.once('error',j);});cdp.on('message',raw=>{const m=JSON.parse(raw);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(p)m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}else onEvent(m);});
@@ -65,5 +66,5 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://x'),p
  if(req.method==='GET'&&(p.endsWith('/')||p.endsWith('/index.html'))){let html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');if(REQUIRE_TOKEN)html=html.replace('<head>', '<head><script>window.__RB_TOKEN__='+JSON.stringify(TOKEN)+'</script>');res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(html);}res.writeHead(404);res.end('Not found');});
 const wss=new WebSocket.Server({noServer:true,perMessageDeflate:false});
 server.on('upgrade',(req,sock,head)=>{const u=new URL(req.url,'http://x');if(!u.pathname.endsWith('/ws')||!authed(req)){sock.destroy();return;}wss.handleUpgrade(req,sock,head,ws=>wss.emit('connection',ws));});
-wss.on('connection',ws=>{clients.add(ws);ws.on('close',()=>clients.delete(ws));ws.on('error',()=>clients.delete(ws));ws.on('message',raw=>{try{const x=JSON.parse(raw);for(const m of(Array.isArray(x)?x:[x]))handle(m).catch(e=>console.warn('[input]',e.message));}catch{}});state();});
+wss.on('connection',ws=>{clients.add(ws);ws.on('close',()=>clients.delete(ws));ws.on('error',()=>clients.delete(ws));ws.on('message',raw=>{try{const x=JSON.parse(raw);for(const m of(Array.isArray(x)?x:[x]))handle(m,ws).catch(e=>console.warn('[input]',e.message));}catch{}});state();});
 connectCdp().then(()=>server.listen(PORT,'127.0.0.1',()=>{console.log('Listening on 127.0.0.1:'+PORT+'; audio '+(audioAvailable?'enabled':'unavailable'));if(!REQUIRE_TOKEN)console.log('WARNING: authentication is OFF.');})).catch(e=>{console.error(e);process.exit(1);});
