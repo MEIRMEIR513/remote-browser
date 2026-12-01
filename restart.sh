@@ -46,7 +46,7 @@ else
 
   READY=0
   for _ in $(seq 1 300); do
-    if curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
+    if curl -fsS "http://127.0.0.1:8079/state" >/dev/null 2>&1; then
       READY=1
       break
     fi
