@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 
 REPO_URL="https://github.com/MEIRMEIR513/remote-browser.git"
-BRANCH="feature/tabs-audio-translate-8077"
+BRANCH="remote-browser-v2-8078"
 REPO_DIR="$HOME/remote-browser"
-LOG_FILE="$HOME/remote-browser-server.log"
+LOG_FILE="$HOME/remote-browser-v2-server.log"
 
 echo "== Remote Browser: preparing Cloud Shell =="
 
@@ -34,8 +34,8 @@ else
   echo "== Chrome libraries already installed; skipping setup =="
 fi
 
-if curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
-  echo "== Remote Browser server is already responding on port 8077 =="
+if curl -fsS "http://127.0.0.1:8078/state" >/dev/null 2>&1; then
+  echo "== Remote Browser server is already responding on port 8078 =="
 else
   echo "== Starting Remote Browser server in background =="
   nohup ./start.sh >"$LOG_FILE" 2>&1 </dev/null &
