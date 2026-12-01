@@ -1,9 +1,9 @@
 // Remote Browser: multi-tab CDP + WebSocket/HTTP transport + optional PulseAudio loopback.
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {spawn,execFileSync}=require('child_process'),WebSocket=require('ws');
-const PORT=Number(process.env.PORT||8077),CDP_PORT=9222,W=1280,H=800;
+const PORT=Number(process.env.PORT||8078),CDP_PORT=Number(process.env.CDP_PORT||9223),W=1280,H=800;
 const TOKEN=process.env.TOKEN||crypto.randomBytes(16).toString('hex'),HOME=process.env.HOME;
-const PROFILE=process.env.PROFILE_DIR||path.join(HOME,'rb-profile'),PROXY=process.env.PROXY;
+const PROFILE=process.env.PROFILE_DIR||path.join(HOME,'rb-profile-v2'),PROXY=process.env.PROXY;
 const TZ_NAME=process.env.TZ_NAME||'Asia/Jerusalem',LANG_TAG=process.env.LANG_TAG||'he-IL',LANG_BASE=LANG_TAG.split('-')[0];
 const REQUIRE_TOKEN=process.env.REQUIRE_TOKEN==='1';
 function findChrome(){if(process.env.CHROME_PATH)return process.env.CHROME_PATH;const b=path.join(HOME,'browser','chrome');for(const d of fs.existsSync(b)?fs.readdirSync(b):[]){const p=path.join(b,d,'chrome-linux64','chrome');if(fs.existsSync(p))return p;}throw Error('Chrome not found. Run start.sh.');}
