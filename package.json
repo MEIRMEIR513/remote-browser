@@ -1,7 +1,8 @@
 {
-  "name": "remote-browser",
+  "name": "remote-browser-v3",
   "private": true,
   "dependencies": {
+    "@roamhq/wrtc": "0.10.0",
     "ws": "^8.18.0"
   }
 }
