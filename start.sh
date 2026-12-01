@@ -5,7 +5,7 @@ if [ -d "$HOME/mamba/envs/chromelibs/lib" ]; then
  export LD_LIBRARY_PATH="$HOME/mamba/envs/chromelibs/lib:$LD_LIBRARY_PATH"
  export PATH="$HOME/mamba/envs/chromelibs/bin:$HOME/bin:$PATH"
 fi
-[ -d node_modules ] || npm install --no-audit --no-fund
+npm install --no-audit --no-fund
 if ! ls "$HOME"/browser/chrome/*/chrome-linux64/chrome >/dev/null 2>&1; then npx --yes @puppeteer/browsers install chrome@stable --path "$HOME/browser"; fi
 export CHROME_PATH="$(ls "$HOME"/browser/chrome/*/chrome-linux64/chrome | head -n1)"
 missing=$(ldd "$CHROME_PATH" 2>/dev/null | grep "not found" || true)
