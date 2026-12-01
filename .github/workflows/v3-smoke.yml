@@ -1,0 +1,44 @@
+name: V3 smoke checks
+
+on:
+  push:
+    branches:
+      - remote-browser-v3-webrtc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-and-webrtc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Check server and worklet syntax
+        run: |
+          node --check server.js
+          node --check audio-worklet.js
+      - name: Check browser script syntax
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)];
+          if (!scripts.length) throw new Error('No inline browser script found');
+          fs.writeFileSync('/tmp/remote-browser-client.js', scripts.map(x => x[1]).join('\\n'));
+          NODE
+          node --check /tmp/remote-browser-client.js
+      - name: Verify native WebRTC media sources
+        run: |
+          node - <<'NODE'
+          const wrtc = require('@roamhq/wrtc');
+          if (!wrtc.nonstandard || !wrtc.nonstandard.RTCVideoSource || !wrtc.nonstandard.RTCAudioSource) {
+            throw new Error('Required WebRTC media source APIs are unavailable');
+          }
+          console.log('WebRTC video/audio source APIs are available');
+          NODE
