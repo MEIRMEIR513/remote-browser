@@ -10,6 +10,7 @@ if ! ls "$HOME"/browser/chrome/*/chrome-linux64/chrome >/dev/null 2>&1; then npx
 export CHROME_PATH="$(ls "$HOME"/browser/chrome/*/chrome-linux64/chrome | head -n1)"
 missing=$(ldd "$CHROME_PATH" 2>/dev/null | grep "not found" || true)
 if [ -n "$missing" ]; then echo "$missing"; echo "Run ./setup-libs.sh first."; exit 1; fi
-if [ -z "$PORT" ]; then PORT=8079; fi
-export PORT
+PORT=8079
+CDP_PORT=9224
+export PORT CDP_PORT
 exec node server.js
