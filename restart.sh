@@ -21,6 +21,7 @@ if [ ! -d "$REPO_DIR/.git" ]; then
   git clone --branch "$BRANCH" "$REPO_URL" "$REPO_DIR"
 else
   git -C "$REPO_DIR" fetch origin "$BRANCH"
+  git -C "$REPO_DIR" checkout "$BRANCH" 2>/dev/null || git -C "$REPO_DIR" checkout -b "$BRANCH" "origin/$BRANCH"
   git -C "$REPO_DIR" pull --ff-only origin "$BRANCH"
 fi
 
