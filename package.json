@@ -1,0 +1,7 @@
+{
+  "name": "remote-browser",
+  "private": true,
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
