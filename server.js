@@ -31,6 +31,7 @@ function onEvent(m){const sid=m.sessionId,tab=Array.from(tabs.values()).find(t=>
 async function setupTab(targetId){if(tabs.has(targetId))return tabs.get(targetId);const a=await cdpSend('Target.attachToTarget',{targetId,flatten:true});const t={id:targetId,sessionId:a.sessionId,title:'כרטיסייה חדשה',url:'about:blank'};tabs.set(targetId,t);const sid=t.sessionId;
  await cdpSend('Page.enable',{},sid);await cdpSend('Runtime.enable',{},sid);await cdpSend('Emulation.setDeviceMetricsOverride',{width:W,height:H,deviceScaleFactor:1,mobile:false},sid);
  await cdpSend('Emulation.setTimezoneOverride',{timezoneId:TZ_NAME},sid).catch(()=>{});await cdpSend('Emulation.setLocaleOverride',{locale:LANG_TAG},sid).catch(()=>{});
+ await cdpSend('Page.addScriptToEvaluateOnNewDocument',{source:"window.open=(u)=>{if(u)location.href=u;return null};document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[target]');if(a)a.target='_self'},true);"},sid);
  return t;}
 async function stopCast(t){if(t)await cdpSend('Page.stopScreencast',{},t.sessionId).catch(()=>{});}
 async function activate(id){const t=tabs.get(id);if(!t)return;if(activeTabId&&activeTabId!==id)await stopCast(tabs.get(activeTabId));activeTabId=id;latest.url=t.url||'';await cdpSend('Page.startScreencast',{format:'jpeg',quality:55,maxWidth:W,maxHeight:H,everyNthFrame:1},t.sessionId).catch(()=>{});state();}
