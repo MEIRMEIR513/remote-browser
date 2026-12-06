@@ -9,7 +9,7 @@ const REQUIRE_TOKEN=process.env.REQUIRE_TOKEN==='1';
 function findChrome(){if(process.env.CHROME_PATH)return process.env.CHROME_PATH;const b=path.join(HOME,'browser','chrome');for(const d of fs.existsSync(b)?fs.readdirSync(b):[]){const p=path.join(b,d,'chrome-linux64','chrome');if(fs.existsSync(p))return p;}throw Error('Chrome not found. Run start.sh.');}
 let audioAvailable=false,audioProc=null,audioBuffer=Buffer.alloc(0);
 if(process.env.ENABLE_AUDIO!=='0'){try{execFileSync('pulseaudio',['--start','--exit-idle-time=-1'],{stdio:'ignore'});try{execFileSync('pactl',['load-module','module-null-sink','sink_name=rb_sink'],{stdio:'ignore'});}catch{}execFileSync('pactl',['set-default-sink','rb_sink'],{stdio:'ignore'});audioAvailable=true;}catch(e){console.warn('[audio] disabled:',e.message);}}
-const args=['--headless=new','--remote-debugging-port='+CDP_PORT,'--remote-debugging-address=127.0.0.1','--user-data-dir='+PROFILE,'--window-size='+W+','+H,'--no-sandbox','--disable-dev-shm-usage','--disable-blink-features=AutomationControlled','--lang='+LANG_TAG,'--no-first-run','--no-default-browser-check','--autoplay-policy=no-user-gesture-required'];
+const args=['--remote-debugging-port='+CDP_PORT,'--remote-debugging-address=127.0.0.1','--user-data-dir='+PROFILE,'--window-size='+W+','+H,'--no-sandbox','--disable-dev-shm-usage','--lang='+LANG_TAG,'--no-first-run','--no-default-browser-check','--autoplay-policy=no-user-gesture-required'];
 if(process.env.WEBGL==='1')args.push('--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist');else args.push('--disable-gpu');
 if(PROXY)args.push('--proxy-server='+PROXY);args.push('about:blank');
 const chrome=spawn(findChrome(),args,{stdio:['ignore','ignore','inherit']});
@@ -30,11 +30,7 @@ function onEvent(m){const sid=m.sessionId,tab=Array.from(tabs.values()).find(t=>
 }
 async function setupTab(targetId){if(tabs.has(targetId))return tabs.get(targetId);const a=await cdpSend('Target.attachToTarget',{targetId,flatten:true});const t={id:targetId,sessionId:a.sessionId,title:'כרטיסייה חדשה',url:'about:blank'};tabs.set(targetId,t);const sid=t.sessionId;
  await cdpSend('Page.enable',{},sid);await cdpSend('Runtime.enable',{},sid);await cdpSend('Emulation.setDeviceMetricsOverride',{width:W,height:H,deviceScaleFactor:1,mobile:false},sid);
- const v=await cdpSend('Browser.getVersion',{}),full=(v.product.match(/\/([\d.]+)/)||[])[1]||'120.0.0.0',major=full.split('.')[0];
- const brands=[{brand:'Not.A/Brand',version:'99'},{brand:'Chromium',version:major},{brand:'Google Chrome',version:major}];
- await cdpSend('Emulation.setUserAgentOverride',{userAgent:v.userAgent.replace('HeadlessChrome','Chrome'),acceptLanguage:LANG_TAG+','+LANG_BASE+';q=0.9,en-US;q=0.8,en;q=0.7',platform:'Linux x86_64',userAgentMetadata:{brands,fullVersionList:brands.map(b=>({brand:b.brand,version:b.brand==='Not.A/Brand'?'99.0.0.0':full})),platform:'Linux',platformVersion:'6.5.0',architecture:'x86',model:'',mobile:false,bitness:'64',wow64:false}},sid);
  await cdpSend('Emulation.setTimezoneOverride',{timezoneId:TZ_NAME},sid).catch(()=>{});await cdpSend('Emulation.setLocaleOverride',{locale:LANG_TAG},sid).catch(()=>{});
- await cdpSend('Page.addScriptToEvaluateOnNewDocument',{source:"window.open=(u)=>{if(u)location.href=u;return null};document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[target]');if(a)a.target='_self'},true);"},sid);
  return t;}
 async function stopCast(t){if(t)await cdpSend('Page.stopScreencast',{},t.sessionId).catch(()=>{});}
 async function activate(id){const t=tabs.get(id);if(!t)return;if(activeTabId&&activeTabId!==id)await stopCast(tabs.get(activeTabId));activeTabId=id;latest.url=t.url||'';await cdpSend('Page.startScreencast',{format:'jpeg',quality:55,maxWidth:W,maxHeight:H,everyNthFrame:1},t.sessionId).catch(()=>{});state();}
