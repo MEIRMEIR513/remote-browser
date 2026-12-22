@@ -5,7 +5,7 @@ if [ -d "$HOME/mamba/envs/chromelibs/lib" ]; then
  export LD_LIBRARY_PATH="$HOME/mamba/envs/chromelibs/lib:$LD_LIBRARY_PATH"
  export PATH="$HOME/mamba/envs/chromelibs/bin:$HOME/bin:$PATH"
 fi
-# Chromium runs in headful mode; reuse an active virtual display when possible.
+# Chromium runs in headful mode; use a fresh virtual display with known dimensions.
 XVFB_PID=""
 if [ -z "${DISPLAY:-}" ]; then
  if ! command -v Xvfb >/dev/null 2>&1; then
@@ -13,56 +13,36 @@ if [ -z "${DISPLAY:-}" ]; then
   exit 1
  fi
 
- XVFB_DISPLAY_NUM="${XVFB_DISPLAY_NUM:-99}"
- XVFB_LOCK="/tmp/.X${XVFB_DISPLAY_NUM}-lock"
- REUSED_XVFB=0
+ XVFB_LOG="/tmp/remote-browser-xvfb.log"
+ XVFB_DISPLAY_FILE="$(mktemp)"
+ echo "== Starting a fresh Xvfb display at 1280x800 =="
+ Xvfb -displayfd 3 -screen 0 1280x800x24 -ac -nolisten tcp 3>"$XVFB_DISPLAY_FILE" >"$XVFB_LOG" 2>&1 &
+ XVFB_PID=$!
 
- # A previous start.sh may have left Xvfb running. Reuse it instead of
- # trying to start a second server on the same display.
- if [ -r "$XVFB_LOCK" ]; then
-  EXISTING_XVFB_PID="$(tr -cd '0-9' < "$XVFB_LOCK" 2>/dev/null || true)"
-  if [ -n "$EXISTING_XVFB_PID" ] && kill -0 "$EXISTING_XVFB_PID" 2>/dev/null; then
-   EXISTING_XVFB_CMD="$(ps -p "$EXISTING_XVFB_PID" -o args= 2>/dev/null || true)"
-   case "$EXISTING_XVFB_CMD" in
-    Xvfb*|*/Xvfb*)
-     echo "== Reusing existing Xvfb display :$XVFB_DISPLAY_NUM (PID $EXISTING_XVFB_PID) =="
-     REUSED_XVFB=1
-     ;;
-   esac
+ XVFB_DISPLAY_NUM=""
+ for _ in $(seq 1 50); do
+  if [ -s "$XVFB_DISPLAY_FILE" ]; then
+   XVFB_DISPLAY_NUM="$(head -n 1 "$XVFB_DISPLAY_FILE" | tr -d '[:space:]')"
+   break
   fi
- fi
-
- if [ "$REUSED_XVFB" -ne 1 ]; then
-  XVFB_LOG="/tmp/remote-browser-xvfb.log"
-  XVFB_DISPLAY_FILE="$(mktemp)"
-  echo "== Starting Xvfb on an available display =="
-  Xvfb -displayfd 3 -screen 0 1280x800x24 -ac -nolisten tcp 3>"$XVFB_DISPLAY_FILE" >"$XVFB_LOG" 2>&1 &
-  XVFB_PID=$!
-
-  XVFB_DISPLAY_NUM=""
-  for _ in $(seq 1 50); do
-   if [ -s "$XVFB_DISPLAY_FILE" ]; then
-    XVFB_DISPLAY_NUM="$(head -n 1 "$XVFB_DISPLAY_FILE" | tr -d '[:space:]')"
-    break
-   fi
-   if ! kill -0 "$XVFB_PID" 2>/dev/null; then
-    break
-   fi
-   sleep 0.1
-  done
-  rm -f "$XVFB_DISPLAY_FILE"
-
-  if [ -z "$XVFB_DISPLAY_NUM" ]; then
-   echo "Xvfb failed to start. Log: $XVFB_LOG"
-   cat "$XVFB_LOG" || true
-   kill "$XVFB_PID" 2>/dev/null || true
-   wait "$XVFB_PID" 2>/dev/null || true
-   exit 1
+  if ! kill -0 "$XVFB_PID" 2>/dev/null; then
+   break
   fi
-  trap 'if [ -n "$XVFB_PID" ]; then kill "$XVFB_PID" 2>/dev/null || true; wait "$XVFB_PID" 2>/dev/null || true; fi' EXIT
+  sleep 0.1
+ done
+ rm -f "$XVFB_DISPLAY_FILE"
+
+ if [ -z "$XVFB_DISPLAY_NUM" ]; then
+  echo "Xvfb failed to start. Log: $XVFB_LOG"
+  cat "$XVFB_LOG" || true
+  kill "$XVFB_PID" 2>/dev/null || true
+  wait "$XVFB_PID" 2>/dev/null || true
+  exit 1
  fi
 
  export DISPLAY=":$XVFB_DISPLAY_NUM"
+ echo "Using DISPLAY=$DISPLAY"
+ trap 'if [ -n "$XVFB_PID" ]; then kill "$XVFB_PID" 2>/dev/null || true; wait "$XVFB_PID" 2>/dev/null || true; fi' EXIT
 fi
 [ -d node_modules ] || npm install --no-audit --no-fund
 if ! ls "$HOME"/browser/chrome/*/chrome-linux64/chrome >/dev/null 2>&1; then npx --yes @puppeteer/browsers install chrome@stable --path "$HOME/browser"; fi
