@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPO_URL="https://github.com/MEIRMEIR513/remote-browser.git"
-BRANCH="feature/tabs-audio-translate-8077"
+BRANCH="1"
 REPO_DIR="$HOME/remote-browser"
 LOG_FILE="$HOME/remote-browser-server.log"
 
@@ -21,6 +21,11 @@ if [ ! -d "$REPO_DIR/.git" ]; then
   git clone --branch "$BRANCH" "$REPO_URL" "$REPO_DIR"
 else
   git -C "$REPO_DIR" fetch origin "$BRANCH"
+  if git -C "$REPO_DIR" show-ref --verify --quiet "refs/heads/$BRANCH"; then
+    git -C "$REPO_DIR" checkout "$BRANCH"
+  else
+    git -C "$REPO_DIR" checkout -b "$BRANCH" "origin/$BRANCH"
+  fi
   git -C "$REPO_DIR" pull --ff-only origin "$BRANCH"
 fi
 
