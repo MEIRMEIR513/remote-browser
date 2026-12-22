@@ -10,7 +10,7 @@ function findChrome(){if(process.env.CHROME_PATH)return process.env.CHROME_PATH;
 let audioAvailable=false,audioProc=null,audioBuffer=Buffer.alloc(0);
 if(process.env.ENABLE_AUDIO!=='0'){try{execFileSync('pulseaudio',['--start','--exit-idle-time=-1'],{stdio:'ignore'});try{execFileSync('pactl',['load-module','module-null-sink','sink_name=rb_sink'],{stdio:'ignore'});}catch{}execFileSync('pactl',['set-default-sink','rb_sink'],{stdio:'ignore'});audioAvailable=true;}catch(e){console.warn('[audio] disabled:',e.message);}}
 const args=['--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--remote-debugging-port='+CDP_PORT,'--remote-debugging-address=127.0.0.1','--user-data-dir='+PROFILE,'--window-size='+W+','+H,'--no-sandbox','--disable-dev-shm-usage','--lang='+LANG_TAG,'--no-first-run','--no-default-browser-check','--autoplay-policy=no-user-gesture-required'];
-if(process.env.WEBGL==='1')args.push('--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--enable-webgl');else args.push('--enable-webgl','--ignore-gpu-blocklist');
+if(process.env.WEBGL==='1')args.push('--use-gl=angle','--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader','--enable-webgl','--ignore-gpu-blocklist');else args.push('--enable-webgl','--ignore-gpu-blocklist');
 if(PROXY)args.push('--proxy-server='+PROXY);args.push('about:blank');
 const chrome=spawn(findChrome(),args,{stdio:['ignore','ignore','inherit']});
 chrome.on('exit',c=>{console.error('Chrome exited',c);process.exit(1);});
