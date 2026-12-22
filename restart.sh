@@ -39,32 +39,58 @@ else
   echo "== Chrome libraries already installed; skipping setup =="
 fi
 
-if curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
-  echo "== Remote Browser server is already responding on port 8077 =="
-else
-  echo "== Starting Remote Browser server in background =="
-  nohup ./start.sh >"$LOG_FILE" 2>&1 </dev/null &
-  SERVER_PID=$!
-  echo "Server PID: $SERVER_PID"
-  echo "Server log: $LOG_FILE"
+echo "== Restarting Remote Browser to apply the latest code =="
 
-  READY=0
-  for _ in $(seq 1 300); do
-    if curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
-      READY=1
-      break
+if curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -k 8077/tcp >/dev/null 2>&1 || true
+  elif command -v lsof >/dev/null 2>&1; then
+    OLD_PIDS="$(lsof -tiTCP:8077 -sTCP:LISTEN || true)"
+    if [ -n "$OLD_PIDS" ]; then
+      kill $OLD_PIDS 2>/dev/null || true
     fi
-    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+  else
+    echo "ERROR: port 8077 is occupied, but neither fuser nor lsof is installed."
+    echo "Install psmisc or lsof, then run restart.sh again."
+    exit 1
+  fi
+
+  STOPPED=0
+  for _ in $(seq 1 20); do
+    if ! curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
+      STOPPED=1
       break
     fi
     sleep 1
   done
-
-  if [ "$READY" -ne 1 ]; then
-    echo "ERROR: server did not become ready. Last log lines:"
-    tail -n 60 "$LOG_FILE" || true
+  if [ "$STOPPED" -ne 1 ]; then
+    echo "ERROR: the old server is still responding on port 8077."
     exit 1
   fi
+fi
+
+echo "== Starting Remote Browser server in background =="
+nohup ./start.sh >"$LOG_FILE" 2>&1 </dev/null &
+SERVER_PID=$!
+echo "Server PID: $SERVER_PID"
+echo "Server log: $LOG_FILE"
+
+READY=0
+for _ in $(seq 1 300); do
+  if curl -fsS "http://127.0.0.1:8077/state" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 1
+done
+
+if [ "$READY" -ne 1 ]; then
+  echo "ERROR: server did not become ready. Last log lines:"
+  tail -n 60 "$LOG_FILE" || true
+  exit 1
 fi
 
 echo
