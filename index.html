@@ -6,7 +6,7 @@
 const W=1280,H=800,cv=document.getElementById('cv'),ctx=cv.getContext('2d'),urlEl=document.getElementById('url');
 const token=window.__RB_TOKEN__||new URLSearchParams(location.search).get('token')||'';const qs=(extra='')=>'?'+[extra,token?'token='+encodeURIComponent(token):''].filter(Boolean).join('&');
 let seq=0,stopped=false;const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function snapshots(){while(!stopped){try{const r=await fetch('frame'+qs('t='+Date.now()),{cache:'no-store'});if(!r.ok)throw Error(r.status);const b=await r.arrayBuffer();const n=new DataView(b).getUint32(0);if(n>seq){seq=n;const bmp=await createImageBitmap(new Blob([b.slice(4)],{type:'image/jpeg'}));ctx.drawImage(bmp,0,0,W,H);bmp.close();}}catch(e){await sleep(900);}}}
+async function snapshots(){while(!stopped){try{const r=await fetch('frame'+qs('t='+Date.now()),{cache:'no-store'});if(!r.ok)throw Error(r.status);const b=await r.arrayBuffer();const n=new DataView(b).getUint32(0);if(n>seq){seq=n;const bmp=await createImageBitmap(new Blob([b.slice(4)],{type:'image/jpeg'}));ctx.drawImage(bmp,0,0,W,H);bmp.close();}await sleep(400);}catch(e){await sleep(900);}}}
 async function send(o){try{await fetch('in'+qs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});}catch(e){}}
 const mods=e=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);function pos(e){const r=cv.getBoundingClientRect();return{x:Math.round((e.clientX-r.left)*W/r.width),y:Math.round((e.clientY-r.top)*H/r.height)}}const btn=b=>['left','middle','right'][b]||'none';
 cv.addEventListener('mousedown',e=>{cv.focus();send({t:'mouse',type:'mousePressed',...pos(e),button:btn(e.button),buttons:e.buttons,clickCount:e.detail||1,mods:mods(e)});e.preventDefault()});
