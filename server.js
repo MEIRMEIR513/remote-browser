@@ -125,7 +125,7 @@ document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest
 let latest = { seq: 0, url: '' };
 const ring = new Map();            // seq -> Buffer (4-byte BE seq + jpeg)
 const waiters = new Set();         // { k, res, timer }
-const wsClients = new Set();
+let httpFrameSeq = 0;
 function frameBuf(seq, jpeg) { const h = Buffer.alloc(4); h.writeUInt32BE(seq); return Buffer.concat([h, jpeg]); }
 function sendFrame(res, buf) {
   res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -136,7 +136,6 @@ function onEvent(m) {
     const { data, sessionId } = m.params;
     const seq = ++latest.seq;
     const jpeg = Buffer.from(data, 'base64');
-    for (const c of wsClients) if (c.readyState === 1 && c.bufferedAmount < 1_000_000) c.send(jpeg, { binary: true });
     ring.set(seq, frameBuf(seq, jpeg));
     ring.delete(seq - 40);
     for (const w of [...waiters]) if (w.k <= seq) { clearTimeout(w.timer); waiters.delete(w); sendFrame(w.res, ring.get(w.k) || ring.get(seq)); }
@@ -144,16 +143,12 @@ function onEvent(m) {
   } else if (m.method === 'Page.frameNavigated' && !m.params.frame.parentId) {
     latest.url = m.params.frame.url;
     const msg = JSON.stringify({ url: latest.url });
-    for (const c of wsClients) if (c.readyState === 1) c.send(msg);
   } else if (m.method === 'Page.javascriptDialogOpening') {
     cdpSend('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
   }
 }
 
-async function startScreencast() {
-  await cdpSend('Page.stopScreencast').catch(() => {});
-  await cdpSend('Page.startScreencast', { format: 'jpeg', quality: 50, maxWidth: W, maxHeight: H, everyNthFrame: 1 });
-}
+async function startScreencast() { /* HTTP snapshot mode: no screencast stream. */ }
 
 function normaliseUrl(s) {
   s = String(s || '').trim();
@@ -209,14 +204,13 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'GET' && p.endsWith('/frame')) {
     const k = +u.searchParams.get('n') || 0;   // 0 = "give me the newest frame"
-    if (k === 0) { startScreencast().catch(() => {}); }
-    if (k === 0 && latest.seq > 0) return sendFrame(res, ring.get(latest.seq));
-    if (k > 0 && k <= latest.seq) return sendFrame(res, ring.get(k) || ring.get(latest.seq));
-    const w = { k: k || latest.seq + 1, res };
-    w.timer = setTimeout(() => { waiters.delete(w); res.writeHead(204); res.end(); }, 15000);
-    waiters.add(w);
-    req.on('close', () => { clearTimeout(w.timer); waiters.delete(w); });
-    return;
+    try {
+      const shot = await cdpSend('Page.captureScreenshot', { format: 'jpeg', quality: 55, fromSurface: true });
+      const jpeg = Buffer.from(shot.data, 'base64');
+      const h = Buffer.alloc(4); h.writeUInt32BE(++httpFrameSeq);
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+      return res.end(Buffer.concat([h, jpeg]));
+    } catch (e) { res.writeHead(503); return res.end('Screenshot unavailable'); }
   }
 
   if (req.method === 'POST' && p.endsWith('/in')) {
@@ -239,30 +233,12 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(404); res.end('Not found');
 });
 
-const wss = new WebSocket.Server({ noServer: true, perMessageDeflate: false });
-server.on('upgrade', (req, sock, head) => {
-  const u = new URL(req.url, 'http://x');
-  const ok = u.pathname.endsWith('/ws') && authed(req);
-  console.log(`[ws] upgrade ${u.pathname} ${ok ? 'ok' : 'REJECTED'}`);
-  if (!ok) { sock.destroy(); return; }
-  wss.handleUpgrade(req, sock, head, (ws) => wss.emit('connection', ws));
-});
-wss.on('connection', (ws) => {
-  console.log('[ws] client connected');
-  wsClients.add(ws);
-  ws.on('close', () => wsClients.delete(ws));
-  ws.on('error', () => wsClients.delete(ws));
-  ws.on('message', (raw) => {
-    try { const x = JSON.parse(raw); for (const m of Array.isArray(x) ? x : [x]) handle(m).catch(() => {}); } catch {}
-  });
-  if (latest.url) ws.send(JSON.stringify({ url: latest.url }));
-  startScreencast().catch(console.error); // fresh frame for the new client
-});
+// Browser clients use HTTP only. WebSocket is retained solely for Chrome's internal CDP connection.
 
 connectCdp().then(async () => {
-  await startScreencast();
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`Listening on 127.0.0.1:${PORT}`);
+    console.log('HTTP-only mode: snapshots are requested over HTTP; no browser video/WebSocket stream.');
     if (!REQUIRE_TOKEN) console.log('WARNING: authentication is OFF. Stop the server when done.');
   });
 }).catch((e) => { console.error(e); process.exit(1); });
