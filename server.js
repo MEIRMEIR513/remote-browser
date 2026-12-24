@@ -121,8 +121,13 @@ async function connectCdp(targetId = null) {
 
   await cdpSend('Page.enable');
 
-  // Preserve native viewport and page APIs; Chrome's launch window size is already configured.
-  // Enable diagnostics for JavaScript, console, network and Cloudflare challenge responses.
+  // Keep the remote page viewport exactly aligned with the 1280x800 canvas.
+  // Without this, screenshots may have a different aspect ratio and click coordinates drift.
+  await cdpSend('Emulation.setDeviceMetricsOverride', {
+    width: W, height: H, deviceScaleFactor: 1, mobile: false,
+  });
+
+  // Preserve native page APIs; enable diagnostics for JavaScript, console and network.
   await cdpSend('Runtime.enable').catch(() => {});
   await cdpSend('Log.enable').catch(() => {});
   await cdpSend('Network.enable', { maxTotalBufferSize: 5_000_000, maxResourceBufferSize: 1_000_000 }).catch(() => {});
