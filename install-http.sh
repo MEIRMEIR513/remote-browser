@@ -32,7 +32,20 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-echo "[4/4] Starting the HTTP server and publishing its port anonymously..."
+echo "[4/4] Preparing audio capture (PulseAudio + FFmpeg)..."
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v pulseaudio >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update
+    sudo apt-get install -y ffmpeg pulseaudio
+  else
+    echo "Install ffmpeg and pulseaudio, then rerun this script."
+    exit 1
+  fi
+fi
+pulseaudio --start --exit-idle-time=-1
+pactl load-module module-null-sink sink_name=rb_audio sink_properties=device.description=RemoteBrowserAudio >/dev/null 2>&1 || true
+
+echo "[5/5] Starting the HTTP server and publishing its port anonymously..."
 node server.js &
 SERVER_PID=$!
 cleanup(){ kill "$SERVER_PID" 2>/dev/null || true; }
