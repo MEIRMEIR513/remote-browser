@@ -97,16 +97,40 @@ async function connectCdp(targetId = null) {
     if (m.id) {
       const p = pending.get(m.id); pending.delete(m.id);
       if (p) m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
-    } else onEvent(m);
+    } else {
+      if (m.method === 'Runtime.exceptionThrown') {
+        const d = m.params?.exceptionDetails;
+        console.error('[page:exception]', d?.text || 'JavaScript exception', d?.url || '', d?.lineNumber ?? '');
+      } else if (m.method === 'Runtime.consoleAPICalled') {
+        const a = m.params?.args || [];
+        const msg = a.map(x => x.value ?? x.description ?? '').join(' ').slice(0, 1000);
+        if (m.params?.type === 'error' || m.params?.type === 'warning') console.error('[page:console]', m.params.type, msg);
+      } else if (m.method === 'Log.entryAdded') {
+        const e = m.params?.entry;
+        if (e?.level === 'error' || e?.level === 'warning') console.error('[browser:log]', e.level, String(e.text || '').slice(0, 1000), e.url || '');
+      } else if (m.method === 'Network.loadingFailed') {
+        const e = m.params;
+        console.error('[network:failed]', e.errorText, e.blockedReason || '', e.canceled ? '(canceled)' : '');
+      } else if (m.method === 'Network.responseReceived') {
+        const r = m.params?.response;
+        const u = r?.url || '';
+        if (/challenges\.cloudflare\.com|turnstile/i.test(u)) {
+          console.log('[cloudflare:response]', r.status, r.statusText || '', u.slice(0, 500));
+        }
+      }
+      onEvent(m);
+    }
   });
 
   await cdpSend('Page.enable');
   await cdpSend('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
 
-  // Keep Chrome's native User-Agent and Client Hints. Do not rewrite browser identity:
-  // inconsistent overrides can make compatibility checks and security challenges less reliable.
-  await cdpSend('Emulation.setTimezoneOverride', { timezoneId: TZ_NAME }).catch((e) => console.error('timezone:', e.message));
-  await cdpSend('Emulation.setLocaleOverride', { locale: LANG_TAG }).catch(() => {});
+  // Keep Chrome's native User-Agent, Client Hints, locale and timezone.
+  // Do not spoof browser identity or environment signals for security challenges.
+  // Enable diagnostics so genuine compatibility/network failures are visible in server logs.
+  await cdpSend('Runtime.enable').catch(() => {});
+  await cdpSend('Log.enable').catch(() => {});
+  await cdpSend('Network.enable', { maxTotalBufferSize: 5_000_000, maxResourceBufferSize: 1_000_000 }).catch(() => {});
 
   // Keep everything in one tab: links with target=_blank / window.open load in the same tab.
   await cdpSend('Page.addScriptToEvaluateOnNewDocument', {
