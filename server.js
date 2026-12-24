@@ -51,7 +51,7 @@ const chromeArgs = [
   '--no-sandbox', '--disable-dev-shm-usage',
   '--disable-blink-features=AutomationControlled', // navigator.webdriver = false
   `--lang=${LANG_TAG}`,
-  '--no-first-run', '--no-default-browser-check',
+  '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
 ];
 // Default: no GPU. WEBGL=1 enables software WebGL (SwiftShader), because "no WebGL at all" is itself a bot signal.
 if (process.env.WEBGL === '1') chromeArgs.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist');
@@ -255,7 +255,6 @@ const server = http.createServer(async (req, res) => {
     const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'pulse', '-i', 'rb_audio.monitor', '-vn', '-ac', '2', '-ar', '44100', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1'], { stdio: ['ignore', 'pipe', 'inherit'] });
     ffmpeg.stdout.pipe(res);
     const stopAudio = () => { ffmpeg.stdout.unpipe(res); ffmpeg.kill('SIGTERM'); };
-    req.on('close', stopAudio);
     res.on('close', stopAudio);
     ffmpeg.on('error', e => { console.error('[audio] FFmpeg:', e.message); if (!res.headersSent) res.writeHead(503); res.end(); });
     return;
