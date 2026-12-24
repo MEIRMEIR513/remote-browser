@@ -56,7 +56,7 @@ for (const s of ['SIGINT', 'SIGTERM', 'exit']) process.on(s, () => { try { chrom
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- CDP ----------
-let cdp, msgId = 0;
+let cdp, msgId = 0, activeTargetId = null;
 const pending = new Map();
 const clients = new Set();
 
@@ -68,17 +68,18 @@ function cdpSend(method, params = {}) {
   });
 }
 
-async function connectCdp() {
+async function connectCdp(targetId = null) {
   let target;
   for (let i = 0; i < 60 && !target; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
-      target = list.find((t) => t.type === 'page');
+      target = list.find((t) => t.type === 'page' && (!targetId || t.id === targetId));
     } catch {}
     if (!target) await sleep(500);
   }
   if (!target) throw new Error('Could not reach Chrome DevTools port');
 
+  activeTargetId = target.id;
   cdp = new WebSocket(target.webSocketDebuggerUrl, { perMessageDeflate: false });
   await new Promise((r, j) => { cdp.on('open', r); cdp.on('error', j); });
   cdp.on('message', (raw) => {
@@ -198,6 +199,47 @@ const server = http.createServer(async (req, res) => {
   const p = u.pathname;
   if (!authed(req)) { res.writeHead(403); return res.end('Forbidden'); }
 
+  if (req.method === 'GET' && p.endsWith('/tabs')) {
+    try {
+      const tabs = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(tabs.filter(t => t.type === 'page').map(t => ({id:t.id,title:t.title,url:t.url,active:t.id===activeTargetId}))));
+    } catch { res.writeHead(503); return res.end('[]'); }
+  }
+  if (req.method === 'POST' && p.endsWith('/tab/new')) {
+    try {
+      const t = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, {method:'PUT'})).json();
+      if (cdp) cdp.close();
+      for (const [id, item] of pending) { item.reject(new Error('Tab changed')); pending.delete(id); }
+      await connectCdp(t.id);
+      res.writeHead(200, {'Content-Type':'application/json'}); return res.end(JSON.stringify({id:t.id}));
+    } catch(e) { res.writeHead(500); return res.end(e.message); }
+  }
+  if (req.method === 'POST' && p.endsWith('/tab/switch')) {
+    try {
+      let body=''; for await (const d of req) body+=d;
+      const {id} = JSON.parse(body);
+      if (cdp) cdp.close();
+      for (const [n, item] of pending) { item.reject(new Error('Tab changed')); pending.delete(n); }
+      await connectCdp(id);
+      res.writeHead(204); return res.end();
+    } catch(e) { res.writeHead(500); return res.end(e.message); }
+  }
+  if (req.method === 'POST' && p.endsWith('/tab/close')) {
+    try {
+      let body=''; for await (const d of req) body+=d;
+      const {id} = JSON.parse(body);
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${encodeURIComponent(id)}`);
+      const tabs = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
+      const next = tabs.find(t => t.type==='page' && t.id!==id);
+      if (next) {
+        if (cdp) cdp.close();
+        for (const [n, item] of pending) { item.reject(new Error('Tab changed')); pending.delete(n); }
+        await connectCdp(next.id);
+      }
+      res.writeHead(204); return res.end();
+    } catch(e) { res.writeHead(500); return res.end(e.message); }
+  }
   if (req.method === 'GET' && p.endsWith('/url')) {
     res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
     return res.end(latest.url);
