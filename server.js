@@ -52,10 +52,7 @@ const chromeArgs = [
   `--lang=${LANG_TAG}`,
   '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
 ];
-// Use Chromium's supported software-rendering path in Codespaces. This improves WebGL
-// compatibility without pretending the browser is non-automated or changing its identity.
-if (process.env.WEBGL !== '0') chromeArgs.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist');
-else chromeArgs.push('--disable-gpu');
+// Let Chrome select its normal graphics backend; do not force or spoof a renderer.
 if (PROXY) chromeArgs.push(`--proxy-server=${PROXY}`);
 chromeArgs.push('about:blank');
 
@@ -123,20 +120,12 @@ async function connectCdp(targetId = null) {
   });
 
   await cdpSend('Page.enable');
-  await cdpSend('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
 
-  // Keep Chrome's native User-Agent, Client Hints, locale and timezone.
-  // Do not spoof browser identity or environment signals for security challenges.
-  // Enable diagnostics so genuine compatibility/network failures are visible in server logs.
+  // Preserve native viewport and page APIs; Chrome's launch window size is already configured.
+  // Enable diagnostics for JavaScript, console, network and Cloudflare challenge responses.
   await cdpSend('Runtime.enable').catch(() => {});
   await cdpSend('Log.enable').catch(() => {});
   await cdpSend('Network.enable', { maxTotalBufferSize: 5_000_000, maxResourceBufferSize: 1_000_000 }).catch(() => {});
-
-  // Keep everything in one tab: links with target=_blank / window.open load in the same tab.
-  await cdpSend('Page.addScriptToEvaluateOnNewDocument', {
-    source: `window.open=(u)=>{if(u)location.href=u;return null};
-document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[target]');if(a)a.target='_self'},true);`,
-  });
 }
 
 let latest = { seq: 0, url: '' };
