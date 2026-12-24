@@ -36,7 +36,7 @@ const audioSink = 'rb_audio';
 try {
   spawnSync('pulseaudio', ['--start', '--exit-idle-time=-1'], { stdio: 'ignore' });
   const sinks = spawnSync('pactl', ['list', 'short', 'sinks'], { encoding: 'utf8' });
-  if (!sinks.stdout?.split('\n').some(line => line.split('\t')[1] === audioSink)) {
+  if (!sinks.stdout?.split('\\n').some(line => line.split('\\t')[1] === audioSink)) {
     spawnSync('pactl', ['load-module', 'module-null-sink', 'sink_name=rb_audio', 'sink_properties=device.description=RemoteBrowserAudio'], { stdio: 'ignore' });
   }
 } catch (e) { console.error('[audio] PulseAudio setup:', e.message); }
@@ -52,7 +52,13 @@ const chromeArgs = [
   `--lang=${LANG_TAG}`,
   '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
 ];
-// Let Chrome select its normal graphics backend; do not force or spoof a renderer.
+// In GPU-less containers, opt in to Chromium's software WebGL implementation.
+// This lowers graphics-process security guarantees; enable only when needed.
+if (process.env.RB_ENABLE_SWIFTSHADER === '1') {
+  chromeArgs.push('--enable-unsafe-swiftshader');
+  console.log('[browser] SwiftShader software WebGL enabled by RB_ENABLE_SWIFTSHADER=1');
+}
+// Let Chrome select its normal graphics backend unless the opt-in above is set.
 if (PROXY) chromeArgs.push(`--proxy-server=${PROXY}`);
 chromeArgs.push('about:blank');
 
@@ -111,7 +117,7 @@ async function connectCdp(targetId = null) {
       } else if (m.method === 'Network.responseReceived') {
         const r = m.params?.response;
         const u = r?.url || '';
-        if (/challenges\.cloudflare\.com|turnstile/i.test(u)) {
+        if (/challenges\\.cloudflare\\.com|turnstile/i.test(u)) {
           console.log('[cloudflare:response]', r.status, r.statusText || '', u.slice(0, 500));
         }
       }
@@ -165,7 +171,7 @@ function normaliseUrl(s) {
   s = String(s || '').trim();
   if (!s) return 'about:blank';
   if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
-  if (!/\s/.test(s) && s.includes('.')) return 'https://' + s;
+  if (!/\\s/.test(s) && s.includes('.')) return 'https://' + s;
   return 'https://www.google.com/search?q=' + encodeURIComponent(s);
 }
 
