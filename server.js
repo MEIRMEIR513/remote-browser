@@ -49,12 +49,12 @@ const chromeArgs = [
   `--user-data-dir=${PROFILE}`,
   `--window-size=${W},${H}`,
   '--no-sandbox', '--disable-dev-shm-usage',
-  '--disable-blink-features=AutomationControlled', // navigator.webdriver = false
   `--lang=${LANG_TAG}`,
   '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
 ];
-// Default: no GPU. WEBGL=1 enables software WebGL (SwiftShader), because "no WebGL at all" is itself a bot signal.
-if (process.env.WEBGL === '1') chromeArgs.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist');
+// Use Chromium's supported software-rendering path in Codespaces. This improves WebGL
+// compatibility without pretending the browser is non-automated or changing its identity.
+if (process.env.WEBGL !== '0') chromeArgs.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist');
 else chromeArgs.push('--disable-gpu');
 if (PROXY) chromeArgs.push(`--proxy-server=${PROXY}`);
 chromeArgs.push('about:blank');
@@ -103,26 +103,8 @@ async function connectCdp(targetId = null) {
   await cdpSend('Page.enable');
   await cdpSend('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
 
-  // One consistent identity: UA string, UA client hints (sec-ch-ua*), language, timezone.
-  // Before, only the UA string was changed, while the client hints still said "HeadlessChrome".
-  const v = await cdpSend('Browser.getVersion');
-  const full = (v.product.match(/\/([\d.]+)/) || [])[1] || '120.0.0.0';
-  const major = full.split('.')[0];
-  const brands = [
-    { brand: 'Not.A/Brand', version: '99' },
-    { brand: 'Chromium', version: major },
-    { brand: 'Google Chrome', version: major },
-  ];
-  await cdpSend('Emulation.setUserAgentOverride', {
-    userAgent: v.userAgent.replace('HeadlessChrome', 'Chrome'),
-    acceptLanguage: `${LANG_TAG},${LANG_BASE};q=0.9,en-US;q=0.8,en;q=0.7`,
-    platform: 'Linux x86_64',
-    userAgentMetadata: {
-      brands,
-      fullVersionList: brands.map((b) => ({ brand: b.brand, version: b.brand === 'Not.A/Brand' ? '99.0.0.0' : full })),
-      platform: 'Linux', platformVersion: '6.5.0', architecture: 'x86', model: '', mobile: false, bitness: '64', wow64: false,
-    },
-  });
+  // Keep Chrome's native User-Agent and Client Hints. Do not rewrite browser identity:
+  // inconsistent overrides can make compatibility checks and security challenges less reliable.
   await cdpSend('Emulation.setTimezoneOverride', { timezoneId: TZ_NAME }).catch((e) => console.error('timezone:', e.message));
   await cdpSend('Emulation.setLocaleOverride', { locale: LANG_TAG }).catch(() => {});
 
