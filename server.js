@@ -5,7 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const WebSocket = require('ws');
 
 const PORT = +process.env.PORT || 8079;
@@ -31,6 +31,16 @@ function findChrome() {
   throw new Error('Chrome not found. Run start.sh or set CHROME_PATH.');
 }
 
+// ---------- audio output (PulseAudio null sink + FFmpeg capture) ----------
+const audioSink = 'rb_audio';
+try {
+  spawnSync('pulseaudio', ['--start', '--exit-idle-time=-1'], { stdio: 'ignore' });
+  const sinks = spawnSync('pactl', ['list', 'short', 'sinks'], { encoding: 'utf8' });
+  if (!sinks.stdout?.split('\n').some(line => line.split('\t')[1] === audioSink)) {
+    spawnSync('pactl', ['load-module', 'module-null-sink', 'sink_name=rb_audio', 'sink_properties=device.description=RemoteBrowserAudio'], { stdio: 'ignore' });
+  }
+} catch (e) { console.error('[audio] PulseAudio setup:', e.message); }
+
 // ---------- launch Chrome ----------
 const chromeArgs = [
   '--headless=new',
@@ -49,7 +59,7 @@ else chromeArgs.push('--disable-gpu');
 if (PROXY) chromeArgs.push(`--proxy-server=${PROXY}`);
 chromeArgs.push('about:blank');
 
-const chrome = spawn(findChrome(), chromeArgs, { stdio: ['ignore', 'ignore', 'inherit'] });
+const chrome = spawn(findChrome(), chromeArgs, { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PULSE_SINK: audioSink } });
 chrome.on('exit', (c) => { console.error('Chrome exited', c); process.exit(1); });
 for (const s of ['SIGINT', 'SIGTERM', 'exit']) process.on(s, () => { try { chrome.kill(); } catch {} if (s !== 'exit') process.exit(0); });
 
@@ -240,6 +250,17 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204); return res.end();
     } catch(e) { res.writeHead(500); return res.end(e.message); }
   }
+  if (req.method === 'GET' && p.endsWith('/audio')) {
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store, no-cache', 'Connection': 'keep-alive' });
+    const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'pulse', '-i', 'rb_audio.monitor', '-vn', '-ac', '2', '-ar', '44100', '-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    ffmpeg.stdout.pipe(res);
+    const stopAudio = () => { ffmpeg.stdout.unpipe(res); ffmpeg.kill('SIGTERM'); };
+    req.on('close', stopAudio);
+    res.on('close', stopAudio);
+    ffmpeg.on('error', e => { console.error('[audio] FFmpeg:', e.message); if (!res.headersSent) res.writeHead(503); res.end(); });
+    return;
+  }
+
   if (req.method === 'GET' && p.endsWith('/url')) {
     res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
     return res.end(latest.url);
