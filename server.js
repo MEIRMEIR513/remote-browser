@@ -266,6 +266,42 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Clipboard bridge: copy the remote page's current selection to the
+  // viewer, and paste viewer text into the remote page.
+  if (req.method === 'GET' && p.endsWith('/clipboard')) {
+    try {
+      const r = await cdpSend('Runtime.evaluate', {
+        expression: `(() => {
+          const el = document.activeElement;
+          if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') &&
+              el.selectionStart != null && el.selectionEnd > el.selectionStart) {
+            return el.value.slice(el.selectionStart, el.selectionEnd);
+          }
+          const sel = window.getSelection();
+          return sel ? sel.toString() : '';
+        })()`,
+        returnByValue: true,
+      });
+      const text = r?.result?.value || '';
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ text }));
+    } catch (e) { res.writeHead(503); return res.end(JSON.stringify({ text: '', error: e.message })); }
+  }
+  if (req.method === 'POST' && p.endsWith('/clipboard')) {
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 1e6) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const { text } = JSON.parse(body || '{}');
+        if (typeof text === 'string' && text) {
+          await cdpSend('Input.insertText', { text });
+        }
+        res.writeHead(204); res.end();
+      } catch (e) { res.writeHead(500); res.end(e.message); }
+    });
+    return;
+  }
+
   if (req.method === 'GET' && p.endsWith('/url')) {
     res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
     return res.end(latest.url);
